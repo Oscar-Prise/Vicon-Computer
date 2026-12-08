@@ -10,24 +10,31 @@ class StreamJetson:
         self.connection = False
         self.client_socket = None
         self.client_address = None
-        self.data_to_send = None  # Shared variable for data from the main script
+        self._send_lock = threading.Lock()
 
     def send_data(self, data):
-        """Update the data to be sent to the Jetson."""
-        self.data_to_send = data + '\n'  # Ensure data ends with a newline for proper parsing
-        # print(f"[DEBUG] Data to send updated: {self.data_to_send}")  # Debugging
+        """Send one newline-terminated packet to the Jetson right away.
+
+        This used to only store the packet for a polling thread that slept
+        time.sleep(0.001) between checks. On Windows with Python < 3.11 that
+        sleep lasts ~15.6 ms, and any packet written meanwhile was overwritten,
+        so frames were dropped. Raises on a socket error, as before the caller
+        treats any exception as a failed send.
+        """
+        if self.client_socket is None:
+            raise ConnectionError("No Jetson connected")
+        with self._send_lock:
+            self.client_socket.sendall((data + '\n').encode('utf-8'))
 
     def handle_client(self, client_socket, client_address):
         print(f"[NEW CONNECTION] Jetson connected from {client_address}.")
-        self.connection = True
         client_socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # Disable Nagle's algorithm for low latency
+        self.connection = True
         try:
+            # Sending now happens directly in send_data; this thread only keeps
+            # the connection open until the main script closes it.
             while self.connection:
-                if self.data_to_send:  # Check if there's data to send
-                    client_socket.sendall(self.data_to_send.encode('utf-8'))
-                    # print(f"[DATA SENT] {self.data_to_send}")
-                    self.data_to_send = None  # Clear the data after sending
-                time.sleep(0.001)  # Small delay to prevent busy-waiting
+                time.sleep(0.1)
         except ConnectionResetError:
             print(f"[ERROR] Connection with {client_address} lost.")
             self.connection = False

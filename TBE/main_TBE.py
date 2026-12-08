@@ -110,13 +110,24 @@ def main():
 
         segmenter = GaitSegmenter(avg_window_cycles=GAIT_AVG_WINDOW_CYCLES)
         segmenter.reset()
+        # Rate monitor: printed every RATE_REPORT_S seconds
+        RATE_REPORT_S = 5.0
+        win_start = time.perf_counter()
+        win_loops = win_skipped = 0
+        win_read_s = win_rest_s = 0.0
+        last_frame = None
         while True:
             if time.time() - trial_start >= TRIAL_TIME_S:
                 print(f"Stopping trial after {TRIAL_TIME_S} seconds")
                 break
 
+            t0 = time.perf_counter()
             signals = read_frame_signals(client)
+            t1 = time.perf_counter()
             timestamp = time.time()
+            if last_frame is not None and signals.frame_number > last_frame + 1:
+                win_skipped += signals.frame_number - last_frame - 1
+            last_frame = signals.frame_number
             segmenter.update_side(segmenter.right, signals.cop_r, timestamp)
             segmenter.update_side(segmenter.left, signals.cop_l, timestamp)
 
@@ -135,6 +146,19 @@ def main():
             except Exception as e:
                 print(f"[ERROR] Failed to send data: {e}")
                 break
+
+            t2 = time.perf_counter()
+            win_loops += 1
+            win_read_s += t1 - t0
+            win_rest_s += t2 - t1
+            if t2 - win_start >= RATE_REPORT_S:
+                print(f"[RATE] {win_loops / (t2 - win_start):.1f} Hz sent | "
+                      f"Vicon frames skipped: {win_skipped} | "
+                      f"avg read {1000 * win_read_s / win_loops:.1f} ms, "
+                      f"process+send {1000 * win_rest_s / win_loops:.1f} ms", flush=True)
+                win_start = t2
+                win_loops = win_skipped = 0
+                win_read_s = win_rest_s = 0.0
     except KeyboardInterrupt:
         print("\nInterrupted by user.")
     finally:
