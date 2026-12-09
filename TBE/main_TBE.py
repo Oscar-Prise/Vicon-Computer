@@ -9,13 +9,13 @@
 #   python main_TBE.py
 
 # ===================== Changeable parameters =====================
-VICON_REC = True             # True: also record the trial in Vicon Nexus. False: no Nexus recording
+VICON_REC = False            # True: also record the trial in Vicon Nexus. False: no Nexus recording
                              # (the Vicon DataStream is still used for COP / gait phase either way)
 TRIAL_NAME = "LG_1p2_ExoOn"  # Vicon trial name
 NEXUS_PORT = None            # Nexus UDP trigger port; None = ask at runtime
 
-START_DELAY_S = 15           # heads-up countdown before the treadmill starts (s)
-TRIAL_TIME_S = 45            # how long the treadmill runs (s), ramp-up included
+START_DELAY_S = 10           # heads-up countdown before the treadmill starts (s)
+TRIAL_TIME_S = 30          # how long the treadmill runs (s), ramp-up included
 
 SPEED = 1.2                  # belt speed (m/s), both belts. Negative = backwards
 ACCEL = 0.5                  # acceleration used to speed up (m/s^2)
@@ -25,6 +25,9 @@ VICON_HOST = "localhost:801" # Vicon DataStream host, server:port
 JETSON_IP = "172.24.44.177"  # IP this PC binds for the Jetson server
 JETSON_PORT = 11
 GAIT_AVG_WINDOW_CYCLES = 5   # rolling window (cycles) for gait-phase estimation; typical 5-10
+
+TELEPLOT = True              # also plot live gait % in Teleplot (VS Code extension)
+TELEPLOT_ADDR = ("127.0.0.1", 47269)  # Teleplot's default UDP port
 # =================================================================
 
 from vicon_dssdk import ViconDataStream
@@ -35,6 +38,7 @@ from utils_gait_seg import GaitSegmenter
 from utils_rdVicon import connect_vicon, read_frame_signals
 import json
 import random
+import socket
 import threading
 import time
 
@@ -116,6 +120,7 @@ def main():
         win_loops = win_skipped = 0
         win_read_s = win_rest_s = 0.0
         last_frame = None
+        teleplot_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if TELEPLOT else None
         while True:
             if time.time() - trial_start >= TRIAL_TIME_S:
                 print(f"Stopping trial after {TRIAL_TIME_S} seconds")
@@ -148,6 +153,18 @@ def main():
                 break
 
             t2 = time.perf_counter()
+
+            if teleplot_sock is not None:
+                # Plot only, never let it stop the trial. ",gait" = Teleplot 2 label:
+                # both legs share one chart on the Live dashboard
+                try:
+                    teleplot_sock.sendto(
+                        (f"gait_pct_R,gait:{100 * segmenter.right.percent_gc:.1f}\n"
+                         f"gait_pct_L,gait:{100 * segmenter.left.percent_gc:.1f}\n").encode(),
+                        TELEPLOT_ADDR)
+                except OSError:
+                    pass
+
             win_loops += 1
             win_read_s += t1 - t0
             win_rest_s += t2 - t1
